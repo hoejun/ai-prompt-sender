@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AI 프롬프트 센더</string>
+    <string name="accessibility_service_description">선택한 AI 비서 앱(뮤즈, 피클, 버드 등)에 프롬프트를 순서대로 입력하고 전송하기 위해 접근성 권한을 사용합니다.</string>
+    <string name="prompt_hint">예: 다음 주 제주도 2인 숙소 가격 비교해줘</string>
+    <string name="safety_suffix_default">\n\n※ 정보 검색과 가격 비교만 해주고, 실제 예약이나 결제는 절대 진행하지 마.</string>
+    <string name="accessibility_enabled_title">접근성 서비스 활성화됨</string>
+    <string name="accessibility_enabled_desc">여러 AI 비서 앱에 자동으로 프롬프트를 보낼 준비가 되었습니다.</string>
+    <string name="accessibility_disabled_title">접근성 권한 설정 필요</string>
+    <string name="accessibility_disabled_desc">여기를 눌러 [설정 → 접근성 → 설치된 앱 → AI 프롬프트 센더]를 켜주세요.</string>
+</resources>

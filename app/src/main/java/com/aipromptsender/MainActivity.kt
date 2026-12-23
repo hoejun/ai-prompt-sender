@@ -1,0 +1,304 @@
+package com.aipromptsender
+
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.aipromptsender.data.AppPreferences
+import com.aipromptsender.databinding.ActivityMainBinding
+import com.aipromptsender.databinding.ItemTargetAppBinding
+import com.aipromptsender.model.TargetApp
+import com.aipromptsender.service.PromptAccessibilityService
+import com.aipromptsender.service.PromptDispatchManager
+import com.aipromptsender.ui.AppPickerDialog
+import java.util.UUID
+
+class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var prefs: AppPreferences
+    private val targetApps = mutableListOf<TargetApp>()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        prefs = AppPreferences(this)
+        targetApps.addAll(prefs.loadTargetApps())
+
+        setupPromptControls()
+        setupTimingControls()
+        setupTargetAppControls()
+        setupActionButtons()
+        renderTargetApps()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        PromptDispatchManager.setListener(this)
+        updateAccessibilityBanner()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        PromptDispatchManager.setListener(null)
+    }
+
+    private fun setupPromptControls() {
+        binding.etPrompt.setText(prefs.lastPrompt)
+        binding.etPrompt.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                prefs.lastPrompt = s?.toString().orEmpty()
+            }
+
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        binding.btnClearPrompt.setOnClickListener {
+            binding.etPrompt.setText("")
+            prefs.lastPrompt = ""
+        }
+
+        val suffixEnabled = prefs.safetySuffixEnabled
+        binding.switchSafetySuffix.isChecked = suffixEnabled
+        binding.tilSafetySuffix.visibility = if (suffixEnabled) View.VISIBLE else View.GONE
+        binding.etSafetySuffix.setText(prefs.safetySuffixText)
+
+        binding.switchSafetySuffix.setOnCheckedChangeListener { _, isChecked ->
+            prefs.safetySuffixEnabled = isChecked
+            binding.tilSafetySuffix.visibility = if (isChecked) View.VISIBLE else View.GONE
+        }
+
+        binding.etSafetySuffix.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                prefs.safetySuffixText = s?.toString().orEmpty()
+            }
+
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+    }
+
+    private fun setupTimingControls() {
+        when (prefs.waitDelayMs) {
+            2000L -> binding.chipDelayFast.isChecked = true
+            4500L -> binding.chipDelaySlow.isChecked = true
+            else -> binding.chipDelayNormal.isChecked = true
+        }
+
+        binding.chipGroupDelay.setOnCheckedStateChangeListener { _, checkedIds ->
+            val delay = when (checkedIds.firstOrNull()) {
+                R.id.chipDelayFast -> 2000L
+                R.id.chipDelaySlow -> 4500L
+                else -> 3000L
+            }
+            prefs.waitDelayMs = delay
+        }
+
+        binding.switchReturnAfterDone.isChecked = prefs.returnAfterDone
+        binding.switchReturnAfterDone.setOnCheckedChangeListener { _, isChecked ->
+            prefs.returnAfterDone = isChecked
+        }
+    }
+
+    private fun setupTargetAppControls() {
+        binding.cardAccessibilityStatus.setOnClickListener {
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (_: Exception) {
+                Toast.makeText(this, "설정 → 접근성 메뉴를 직접 열어주세요.", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        binding.btnAddTarget.setOnClickListener {
+            AppPickerDialog.show(this, title = "추가할 AI 비서 앱 선택") { label, packageName ->
+                if (targetApps.any { it.packageName == packageName }) {
+                    Toast.makeText(this, "이미 추가된 앱입니다.", Toast.LENGTH_SHORT).show()
+                    return@show
+                }
+                targetApps.add(
+                    TargetApp(
+                        id = UUID.randomUUID().toString(),
+                        label = label,
+                        packageName = packageName,
+                        enabled = true,
+                        isCustom = true
+                    )
+                )
+                prefs.saveTargetApps(targetApps)
+                renderTargetApps()
+            }
+        }
+    }
+
+    private fun setupActionButtons() {
+        binding.btnSendAll.setOnClickListener {
+            val basePrompt = binding.etPrompt.text?.toString()?.trim().orEmpty()
+            if (basePrompt.isEmpty()) {
+                Toast.makeText(this, "보낼 프롬프트를 입력해 주세요.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
+            if (!isAccessibilityServiceEnabled()) {
+                Toast.makeText(
+                    this,
+                    "먼저 상단 배너를 눌러 접근성 권한을 켜주세요.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
+
+            val selectedTargets = targetApps.filter { it.enabled && it.packageName.isNotBlank() }
+            if (selectedTargets.isEmpty()) {
+                Toast.makeText(
+                    this,
+                    "전송할 앱을 최소 1개 이상 연결하고 체크해 주세요.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnClickListener
+            }
+
+            val finalPrompt = if (prefs.safetySuffixEnabled && prefs.safetySuffixText.isNotBlank()) {
+                basePrompt + prefs.safetySuffixText
+            } else {
+                basePrompt
+            }
+
+            PromptDispatchManager.startBatch(
+                targets = selectedTargets,
+                prompt = finalPrompt,
+                waitDelayMs = prefs.waitDelayMs,
+                returnAfterDone = prefs.returnAfterDone
+            )
+            PromptAccessibilityService.triggerDispatch()
+        }
+
+        binding.btnStop.setOnClickListener {
+            PromptAccessibilityService.cancelDispatch()
+            PromptDispatchManager.stop()
+        }
+    }
+
+    private fun renderTargetApps() {
+        binding.llTargetApps.removeAllViews()
+        val inflater = LayoutInflater.from(this)
+
+        targetApps.forEachIndexed { index, app ->
+            val itemBinding = ItemTargetAppBinding.inflate(inflater, binding.llTargetApps, false)
+
+            itemBinding.cbEnabled.isChecked = app.enabled
+            itemBinding.tvAppLabel.text = app.label
+            itemBinding.tvPackageName.text = if (app.packageName.isBlank()) {
+                "앱 연결 필요 (오른쪽 [앱 선택] 클릭)"
+            } else {
+                app.packageName
+            }
+
+            itemBinding.cbEnabled.setOnCheckedChangeListener { _, isChecked ->
+                targetApps[index] = app.copy(enabled = isChecked)
+                prefs.saveTargetApps(targetApps)
+            }
+
+            itemBinding.btnSelectApp.setOnClickListener {
+                AppPickerDialog.show(this, title = "${app.label} 앱 연결") { _, packageName ->
+                    targetApps[index] = app.copy(packageName = packageName, enabled = true)
+                    prefs.saveTargetApps(targetApps)
+                    renderTargetApps()
+                }
+            }
+
+            itemBinding.btnOpenApp.isEnabled = app.packageName.isNotBlank()
+            itemBinding.btnOpenApp.setOnClickListener {
+                if (app.packageName.isBlank()) return@setOnClickListener
+                val intent = packageManager.getLaunchIntentForPackage(app.packageName)
+                if (intent != null) {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(intent)
+                } else {
+                    Toast.makeText(this, "앱을 열 수 없습니다.", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            if (app.isCustom) {
+                itemBinding.btnDeleteApp.visibility = View.VISIBLE
+                itemBinding.btnDeleteApp.setOnClickListener {
+                    targetApps.removeAt(index)
+                    prefs.saveTargetApps(targetApps)
+                    renderTargetApps()
+                }
+            } else {
+                itemBinding.btnDeleteApp.visibility = View.GONE
+            }
+
+            binding.llTargetApps.addView(itemBinding.root)
+        }
+    }
+
+    private fun updateAccessibilityBanner() {
+        val enabled = isAccessibilityServiceEnabled()
+        if (enabled) {
+            binding.cardAccessibilityStatus.setCardBackgroundColor(
+                ContextCompat.getColor(this, R.color.status_ok_bg)
+            )
+            binding.tvAccessibilityTitle.setText(R.string.accessibility_enabled_title)
+            binding.tvAccessibilityTitle.setTextColor(
+                ContextCompat.getColor(this, R.color.status_ok_text)
+            )
+            binding.tvAccessibilityDesc.setText(R.string.accessibility_enabled_desc)
+            binding.tvAccessibilityDesc.setTextColor(
+                ContextCompat.getColor(this, R.color.status_ok_text)
+            )
+        } else {
+            binding.cardAccessibilityStatus.setCardBackgroundColor(
+                ContextCompat.getColor(this, R.color.status_warn_bg)
+            )
+            binding.tvAccessibilityTitle.setText(R.string.accessibility_disabled_title)
+            binding.tvAccessibilityTitle.setTextColor(
+                ContextCompat.getColor(this, R.color.status_warn_text)
+            )
+            binding.tvAccessibilityDesc.setText(R.string.accessibility_disabled_desc)
+            binding.tvAccessibilityDesc.setTextColor(
+                ContextCompat.getColor(this, R.color.status_warn_text)
+            )
+        }
+    }
+
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        if (PromptDispatchManager.isServiceConnected && PromptAccessibilityService.instance != null) {
+            return true
+        }
+        val expectedComponent = ComponentName(this, PromptAccessibilityService::class.java)
+            .flattenToString()
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        return enabledServices.split(':').any { it.equals(expectedComponent, ignoreCase = true) }
+    }
+
+    override fun onLogUpdated(logs: List<String>) {
+        runOnUiThread {
+            binding.tvLog.text = if (logs.isEmpty()) {
+                "대기 중..."
+            } else {
+                logs.joinToString("\n")
+            }
+        }
+    }
+
+    override fun onRunningStateChanged(isRunning: Boolean) {
+        runOnUiThread {
+            binding.btnSendAll.isEnabled = !isRunning
+            binding.btnStop.visibility = if (isRunning) View.VISIBLE else View.GONE
+        }
+    }
+}
