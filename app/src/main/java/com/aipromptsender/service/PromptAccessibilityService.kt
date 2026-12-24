@@ -158,6 +158,15 @@ class PromptAccessibilityService : AccessibilityService() {
                     handler.postDelayed({ pollForInputAndSend() }, 700L)
                     return
                 }
+                if (target.packageName == PICKLE_PACKAGE_NAME) {
+                    didTapFallbackComposer = true
+                    val x = resources.displayMetrics.widthPixels * 0.42f
+                    val y = resources.displayMetrics.heightPixels * 0.875f
+                    PromptDispatchManager.appendLog("[${target.label}] 입력바 좌표 터치 후 재탐색")
+                    tapCoordinate(x, y)
+                    handler.postDelayed({ pollForInputAndSend() }, 700L)
+                    return
+                }
             }
         } else if (!didRetryLaunch && now - targetLaunchTimeMs >= 2000L) {
             didRetryLaunch = true
@@ -319,20 +328,23 @@ class PromptAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun tapCoordinate(x: Float, y: Float): Boolean {
+        val path = Path().apply {
+            moveTo(x, y)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
+            .build()
+        return dispatchGesture(gesture, null, null)
+    }
+
     private fun tapNode(node: AccessibilityNodeInfo): Boolean {
         if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             return true
         }
         val rect = Rect().also { node.getBoundsInScreen(it) }
         if (rect.isEmpty) return false
-
-        val path = Path().apply {
-            moveTo(rect.centerX().toFloat(), rect.centerY().toFloat())
-        }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 60L))
-            .build()
-        return dispatchGesture(gesture, null, null)
+        return tapCoordinate(rect.centerX().toFloat(), rect.centerY().toFloat())
     }
 
     private fun tapNodeOrClickableAncestor(node: AccessibilityNodeInfo): Boolean {
@@ -378,22 +390,49 @@ class PromptAccessibilityService : AccessibilityService() {
     }
 
     private fun findEditableInputNode(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+        for (root in roots) {
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEnabled) {
+                val rect = Rect().also { focused.getBoundsInScreen(it) }
+                if (rect.width() >= 40 && rect.height() >= 20) {
+                    return focused
+                }
+            }
+        }
+
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         roots.forEach { collectNodes(it, nodes) }
 
-        return nodes.filter { node ->
-            if (!node.isVisibleToUser || !node.isEnabled) return@filter false
+        fun isEditableCandidate(node: AccessibilityNodeInfo): Boolean {
             val className = node.className?.toString().orEmpty()
             val supportsSetText = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
             val hasInputType = node.inputType != InputType.TYPE_NULL
-            val isEditableCandidate = node.isEditable ||
+            return node.isEditable ||
                 className.contains("EditText") ||
                 className.contains("AutoCompleteTextView") ||
                 supportsSetText ||
                 hasInputType
-            if (!isEditableCandidate) return@filter false
+        }
+
+        val visibleMatch = nodes.filter { node ->
+            if (!node.isVisibleToUser || !node.isEnabled) return@filter false
+            if (!isEditableCandidate(node)) return@filter false
             val rect = Rect().also { node.getBoundsInScreen(it) }
             rect.width() >= 40 && rect.height() >= 24
+        }.maxByOrNull { node ->
+            val rect = Rect().also { node.getBoundsInScreen(it) }
+            rect.bottom
+        }
+        if (visibleMatch != null) return visibleMatch
+
+        val screenWidth = resources.displayMetrics.widthPixels
+        val screenHeight = resources.displayMetrics.heightPixels
+        return nodes.filter { node ->
+            if (!node.isEnabled || !isEditableCandidate(node)) return@filter false
+            val rect = Rect().also { node.getBoundsInScreen(it) }
+            rect.left >= 0 && rect.top >= 0 &&
+                rect.right <= screenWidth && rect.bottom <= screenHeight &&
+                rect.width() >= 40 && rect.height() >= 24
         }.maxByOrNull { node ->
             val rect = Rect().also { node.getBoundsInScreen(it) }
             rect.bottom
@@ -516,6 +555,8 @@ class PromptAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: PromptAccessibilityService? = null
             private set
+
+        private const val PICKLE_PACKAGE_NAME = "com.pickle.client"
 
         private val SEND_KEYWORDS = listOf(
             "보내기", "전송", "send", "submit", "arrow_up", "ic_send", "btn_send", "send_button"
