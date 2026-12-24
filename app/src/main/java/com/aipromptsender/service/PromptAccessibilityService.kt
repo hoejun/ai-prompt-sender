@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import com.aipromptsender.MainActivity
 import com.aipromptsender.model.TargetApp
@@ -24,8 +25,12 @@ class PromptAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var activeTarget: TargetApp? = null
+    private var targetLaunchTimeMs: Long = 0L
+    private var targetWindowFirstSeenMs: Long = 0L
     private var targetDeadlineMs: Long = 0L
+    private var didRetryLaunch: Boolean = false
     private var didTapFallbackComposer: Boolean = false
+    private var didTapBottomComposer: Boolean = false
     private var isProcessingTarget: Boolean = false
 
     override fun onServiceConnected() {
@@ -56,6 +61,12 @@ class PromptAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         isProcessingTarget = false
         activeTarget = null
+        targetLaunchTimeMs = 0L
+        targetWindowFirstSeenMs = 0L
+        targetDeadlineMs = 0L
+        didRetryLaunch = false
+        didTapFallbackComposer = false
+        didTapBottomComposer = false
     }
 
     private fun startNextTarget() {
@@ -71,7 +82,11 @@ class PromptAccessibilityService : AccessibilityService() {
         }
 
         activeTarget = next
+        targetLaunchTimeMs = SystemClock.elapsedRealtime()
+        targetWindowFirstSeenMs = 0L
+        didRetryLaunch = false
         didTapFallbackComposer = false
+        didTapBottomComposer = false
         isProcessingTarget = false
 
         val launchIntent = packageManager.getLaunchIntentForPackage(next.packageName)
@@ -81,19 +96,34 @@ class PromptAccessibilityService : AccessibilityService() {
             return
         }
 
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
         PromptDispatchManager.appendLog("[${next.label}] 실행 중...")
 
-        try {
-            startActivity(launchIntent)
-        } catch (e: Exception) {
-            PromptDispatchManager.appendLog("[${next.label}] 실행 실패: ${e.message}")
+        if (!launchTargetPackage(next.packageName, resetTask = false)) {
             handler.postDelayed({ startNextTarget() }, 400L)
             return
         }
 
-        targetDeadlineMs = SystemClock.elapsedRealtime() + PromptDispatchManager.waitDelayMs + 3500L
+        targetDeadlineMs = targetLaunchTimeMs + PromptDispatchManager.waitDelayMs + 5000L
         handler.postDelayed({ pollForInputAndSend() }, 700L)
+    }
+
+    private fun launchTargetPackage(packageName: String, resetTask: Boolean = false): Boolean {
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        var flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        if (resetTask) {
+            flags = flags or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        }
+        launchIntent.addFlags(flags)
+
+        return try {
+            startActivity(launchIntent)
+            true
+        } catch (e: Exception) {
+            activeTarget?.let { target ->
+                PromptDispatchManager.appendLog("[${target.label}] 실행 실패: ${e.message}")
+            }
+            false
+        }
     }
 
     private fun pollForInputAndSend() {
@@ -106,39 +136,75 @@ class PromptAccessibilityService : AccessibilityService() {
         if (isProcessingTarget) return
 
         val now = SystemClock.elapsedRealtime()
-        val root = getRootForPackage(target.packageName)
+        val roots = getRootsForPackage(target.packageName)
 
-        if (root != null) {
-            val inputNode = findEditableInputNode(root)
+        if (roots.isNotEmpty()) {
+            if (targetWindowFirstSeenMs == 0L) {
+                targetWindowFirstSeenMs = now
+                targetDeadlineMs = maxOf(targetDeadlineMs, now + 4000L)
+            }
+
+            val inputNode = findEditableInputNode(roots)
             if (inputNode != null) {
                 isProcessingTarget = true
                 insertTextAndSend(target, inputNode)
                 return
             }
 
-            if (!didTapFallbackComposer && now >= targetDeadlineMs - 3000L) {
-                val composerCandidate = findComposerPlaceholderNode(root)
+            if (!didTapFallbackComposer &&
+                (now - targetWindowFirstSeenMs >= 1200L || now >= targetDeadlineMs - 3000L)
+            ) {
+                val composerCandidate = findComposerPlaceholderNode(roots)
                 if (composerCandidate != null) {
                     didTapFallbackComposer = true
                     PromptDispatchManager.appendLog("[${target.label}] 입력 영역 터치 후 재탐색")
-                    tapNode(composerCandidate)
-                    handler.postDelayed({ pollForInputAndSend() }, 600L)
+                    tapNodeOrClickableAncestor(composerCandidate)
+                    handler.postDelayed({ pollForInputAndSend() }, 700L)
                     return
                 }
             }
+
+            if (!didTapBottomComposer &&
+                (now - targetWindowFirstSeenMs >= 2400L || now >= targetDeadlineMs - 1800L)
+            ) {
+                val bottomBarCandidate = findBottomComposerBarNode(roots)
+                if (bottomBarCandidate != null) {
+                    didTapBottomComposer = true
+                    PromptDispatchManager.appendLog("[${target.label}] 하단 입력바 터치 후 재탐색")
+                    tapNodeOrClickableAncestor(bottomBarCandidate)
+                    handler.postDelayed({ pollForInputAndSend() }, 700L)
+                    return
+                }
+            }
+        } else if (!didRetryLaunch && now - targetLaunchTimeMs >= 2000L) {
+            didRetryLaunch = true
+            PromptDispatchManager.appendLog("[${target.label}] 앱 전환 재시도 중...")
+            launchTargetPackage(target.packageName, resetTask = true)
+            targetDeadlineMs = maxOf(targetDeadlineMs, now + 4500L)
         }
 
         if (now < targetDeadlineMs) {
             handler.postDelayed({ pollForInputAndSend() }, 400L)
         } else {
-            PromptDispatchManager.appendLog("[${target.label}] 입력창을 찾지 못해 건너뜀")
+            if (targetWindowFirstSeenMs == 0L) {
+                val currentPkg = rootInActiveWindow?.packageName?.toString() ?: "알 수 없음"
+                PromptDispatchManager.appendLog(
+                    "[${target.label}] 앱 화면이 열리지 않아 건너뜀 (현재 화면: $currentPkg)"
+                )
+            } else {
+                PromptDispatchManager.appendLog(
+                    "[${target.label}] 입력창을 찾지 못해 건너뜀 (화면 열림, 편집 가능 입력창 미감지)"
+                )
+            }
             handler.postDelayed({ startNextTarget() }, 500L)
         }
     }
 
     private fun insertTextAndSend(target: TargetApp, inputNode: AccessibilityNodeInfo) {
         val prompt = PromptDispatchManager.currentPrompt
-        inputNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (!inputNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            tapNode(inputNode)
+        }
         inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
 
         handler.postDelayed({
@@ -147,8 +213,9 @@ class PromptAccessibilityService : AccessibilityService() {
                 return@postDelayed
             }
 
-            val rootAfterFocus = getRootForPackage(target.packageName)
-            val targetInput = (rootAfterFocus?.let { findEditableInputNode(it) }) ?: inputNode
+            val rootsAfterFocus = getRootsForPackage(target.packageName)
+            val targetInput = (if (rootsAfterFocus.isNotEmpty()) findEditableInputNode(rootsAfterFocus) else null)
+                ?: inputNode
             val inputBounds = Rect().also { targetInput.getBoundsInScreen(it) }
 
             val inserted = trySetText(targetInput, prompt)
@@ -165,9 +232,9 @@ class PromptAccessibilityService : AccessibilityService() {
                     return@postDelayed
                 }
 
-                val sendRoot = getRootForPackage(target.packageName)
-                val sent = if (sendRoot != null) {
-                    tryClickSendButton(target, sendRoot, inputBounds, targetInput)
+                val sendRoots = getRootsForPackage(target.packageName)
+                val sent = if (sendRoots.isNotEmpty()) {
+                    tryClickSendButton(target, sendRoots, inputBounds, targetInput)
                 } else {
                     false
                 }
@@ -180,7 +247,7 @@ class PromptAccessibilityService : AccessibilityService() {
 
                 handler.postDelayed({ startNextTarget() }, 1600L)
             }, 650L)
-        }, 280L)
+        }, 320L)
     }
 
     private fun trySetText(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -200,12 +267,12 @@ class PromptAccessibilityService : AccessibilityService() {
 
     private fun tryClickSendButton(
         target: TargetApp,
-        root: AccessibilityNodeInfo,
+        roots: List<AccessibilityNodeInfo>,
         inputBounds: Rect,
         inputNode: AccessibilityNodeInfo
     ): Boolean {
         val allNodes = mutableListOf<AccessibilityNodeInfo>()
-        collectNodes(root, allNodes)
+        roots.forEach { collectNodes(it, allNodes) }
 
         // Strategy A: Keyword match on clickable, visible, enabled nodes
         val keywords = buildList {
@@ -283,52 +350,104 @@ class PromptAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, null)
     }
 
-    private fun getRootForPackage(packageName: String): AccessibilityNodeInfo? {
-        val activeRoot = rootInActiveWindow
-        if (activeRoot != null && activeRoot.packageName?.toString() == packageName) {
-            return activeRoot
+    private fun tapNodeOrClickableAncestor(node: AccessibilityNodeInfo): Boolean {
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
         }
-        val windowList = windows ?: return null
-        for (window in windowList) {
-            val root = window.root ?: continue
-            if (root.packageName?.toString() == packageName) {
-                return root
+        var parent = node.parent
+        var depth = 0
+        while (parent != null && depth < 4) {
+            if (parent.isClickable && parent.isEnabled &&
+                parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            ) {
+                return true
             }
+            parent = parent.parent
+            depth++
         }
-        return null
+        return tapNode(node)
     }
 
-    private fun findEditableInputNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun getRootsForPackage(packageName: String): List<AccessibilityNodeInfo> {
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        val activeRoot = rootInActiveWindow
+        if (activeRoot != null && activeRoot.packageName?.toString() == packageName) {
+            result.add(activeRoot)
+        }
+        val windowList = windows ?: return result
+        val sortedWindows = windowList.sortedWith(
+            compareByDescending<AccessibilityWindowInfo> { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .thenByDescending { it.isActive }
+        )
+        for (window in sortedWindows) {
+            val root = window.root ?: continue
+            if (root.packageName?.toString() == packageName && result.none { it == root }) {
+                result.add(root)
+            }
+        }
+        return result
+    }
+
+    private fun findEditableInputNode(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
         val nodes = mutableListOf<AccessibilityNodeInfo>()
-        collectNodes(root, nodes)
+        roots.forEach { collectNodes(it, nodes) }
 
         return nodes.filter { node ->
             if (!node.isVisibleToUser || !node.isEnabled) return@filter false
             val className = node.className?.toString().orEmpty()
-            val isEditableCandidate = node.isEditable || className.contains("EditText")
+            val supportsSetText = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+            val isEditableCandidate = node.isEditable ||
+                className.contains("EditText") ||
+                className.contains("AutoCompleteTextView") ||
+                supportsSetText
             if (!isEditableCandidate) return@filter false
             val rect = Rect().also { node.getBoundsInScreen(it) }
-            rect.width() >= 50 && rect.height() >= 30
+            rect.width() >= 40 && rect.height() >= 24
         }.maxByOrNull { node ->
             val rect = Rect().also { node.getBoundsInScreen(it) }
             rect.bottom
         }
     }
 
-    private fun findComposerPlaceholderNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    private fun findComposerPlaceholderNode(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
         val screenHeight = resources.displayMetrics.heightPixels
         val nodes = mutableListOf<AccessibilityNodeInfo>()
-        collectNodes(root, nodes)
+        roots.forEach { collectNodes(it, nodes) }
 
         return nodes.filter { node ->
-            if (!node.isVisibleToUser || !node.isEnabled || !node.isClickable) return@filter false
+            if (!node.isVisibleToUser || !node.isEnabled) return@filter false
             val rect = Rect().also { node.getBoundsInScreen(it) }
-            if (rect.bottom < (screenHeight * 0.65f)) return@filter false
+            if (rect.bottom < (screenHeight * 0.55f)) return@filter false
+            if (rect.width() < 40 || rect.height() < 20) return@filter false
             val text = nodeSearchableText(node)
             COMPOSER_HINT_KEYWORDS.any { text.contains(it) }
         }.maxByOrNull { node ->
             val rect = Rect().also { node.getBoundsInScreen(it) }
             rect.bottom
+        }
+    }
+
+    private fun findBottomComposerBarNode(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
+        val screenWidth = resources.displayMetrics.widthPixels
+        val screenHeight = resources.displayMetrics.heightPixels
+        val maxBarHeight = (screenHeight * 0.22f).toInt()
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
+        roots.forEach { collectNodes(it, nodes) }
+
+        return nodes.filter { node ->
+            if (!node.isVisibleToUser || !node.isEnabled) return@filter false
+            if (!node.isClickable && !node.isFocusable) return@filter false
+            val label = nodeSearchableText(node)
+            if (EXCLUDED_BUTTON_KEYWORDS.any { label.contains(it) }) return@filter false
+            val rect = Rect().also { node.getBoundsInScreen(it) }
+            rect.width() >= (screenWidth * 0.45f) &&
+                rect.height() in 32..maxBarHeight &&
+                rect.bottom >= (screenHeight * 0.72f) &&
+                rect.top >= (screenHeight * 0.55f) &&
+                rect.bottom <= screenHeight - 24
+        }.maxByOrNull { node ->
+            val rect = Rect().also { node.getBoundsInScreen(it) }
+            rect.width()
         }
     }
 
@@ -392,7 +511,9 @@ class PromptAccessibilityService : AccessibilityService() {
         )
 
         private val COMPOSER_HINT_KEYWORDS = listOf(
-            "메시지", "질문", "입력", "물어보", "프롬프트", "ask", "message", "type", "chat"
+            "메시지", "질문", "입력", "물어보", "무엇이든", "궁금", "대화", "말해",
+            "프롬프트", "검색", "피클", "pickle", "ask", "message", "type", "chat",
+            "anything", "prompt", "write", "input"
         )
 
         fun triggerDispatch() {

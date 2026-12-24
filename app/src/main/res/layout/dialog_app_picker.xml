@@ -13,6 +13,8 @@
         android:inputType="text"
         android:maxLines="1"
         android:padding="12dp"
+        android:textColor="@color/text_primary"
+        android:textColorHint="@color/text_secondary"
         android:textSize="14sp" />
 
     <androidx.recyclerview.widget.RecyclerView
