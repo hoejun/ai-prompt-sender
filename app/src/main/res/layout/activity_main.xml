@@ -176,6 +176,35 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <!-- Action buttons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:orientation="vertical">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSendAll"
+                android:layout_width="match_parent"
+                android:layout_height="54dp"
+                android:text="선택한 앱에 프롬프트 보내기"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                app:cornerRadius="12dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnStop"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:text="전송 중지"
+                android:textColor="@color/danger"
+                android:visibility="gone"
+                app:cornerRadius="12dp"
+                app:strokeColor="@color/danger" />
+        </LinearLayout>
+
         <!-- Timing and options card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
@@ -303,33 +332,10 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Action buttons -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnSendAll"
-            android:layout_width="match_parent"
-            android:layout_height="54dp"
-            android:text="선택한 앱에 프롬프트 보내기"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            app:cornerRadius="12dp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnStop"
-            style="@style/Widget.Material3.Button.OutlinedButton"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="8dp"
-            android:text="전송 중지"
-            android:textColor="@color/danger"
-            android:visibility="gone"
-            app:cornerRadius="12dp"
-            app:strokeColor="@color/danger" />
-
         <!-- Execution log card -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
             android:layout_marginBottom="24dp"
             app:cardBackgroundColor="@color/surface_variant"
             app:cardCornerRadius="12dp"
