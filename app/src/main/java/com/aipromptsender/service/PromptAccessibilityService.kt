@@ -149,7 +149,7 @@ class PromptAccessibilityService : AccessibilityService() {
                 return
             }
 
-            if (!didTapFallbackComposer && now - targetWindowFirstSeenMs >= 3000L) {
+            if (!didTapFallbackComposer && now - targetWindowFirstSeenMs >= 1000L) {
                 val composerCandidate = findComposerPlaceholderNode(roots)
                 if (composerCandidate != null) {
                     didTapFallbackComposer = true
@@ -401,9 +401,7 @@ class PromptAccessibilityService : AccessibilityService() {
     }
 
     private fun findComposerPlaceholderNode(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
-        val screenWidth = resources.displayMetrics.widthPixels
         val screenHeight = resources.displayMetrics.heightPixels
-        val minComposerWidth = screenWidth * 0.40f
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         roots.forEach { collectNodes(it, nodes) }
 
@@ -420,17 +418,10 @@ class PromptAccessibilityService : AccessibilityService() {
             if (COMPOSER_HINT_KEYWORDS.none { text.contains(it) }) return@filter false
 
             val rect = Rect().also { node.getBoundsInScreen(it) }
-            if (rect.bottom < (screenHeight * 0.65f) || rect.bottom > screenHeight - 24) {
+            if (rect.bottom < (screenHeight * 0.60f) || rect.bottom > screenHeight - 24) {
                 return@filter false
             }
-            if (rect.height() < 20) return@filter false
-
-            val nodeIsWide = rect.width() >= minComposerWidth
-            val parentIsWide = node.parent?.takeIf { it.isClickable && it.isEnabled }?.let { parent ->
-                val parentRect = Rect().also { parent.getBoundsInScreen(it) }
-                parentRect.width() >= minComposerWidth
-            } ?: false
-            nodeIsWide || parentIsWide
+            rect.width() >= 60 && rect.height() >= 20
         }.maxByOrNull { node ->
             val rect = Rect().also { node.getBoundsInScreen(it) }
             rect.bottom
@@ -531,11 +522,13 @@ class PromptAccessibilityService : AccessibilityService() {
         )
 
         private val EXCLUDED_BUTTON_KEYWORDS = listOf(
-            "음성", "마이크", "mic", "voice", "첨부", "사진", "카메라", "camera",
+            "음성", "마이크", "mic", "voice", "전화", "통화", "call", "phone", "영상", "video",
+            "첨부", "사진", "카메라", "camera",
             "attach", "plus", "추가", "이미지", "image", "file", "파일", "갤러리"
         )
 
         private val COMPOSER_HINT_KEYWORDS = listOf(
+            "메시지 보내기", "메시지를 보내",
             "메시지를 입력", "메시지 입력", "질문을 입력", "질문 입력", "내용을 입력",
             "물어보세요", "무엇이든 물어", "프롬프트",
             "ask anything", "type a message", "send a message", "enter a prompt", "message..."
