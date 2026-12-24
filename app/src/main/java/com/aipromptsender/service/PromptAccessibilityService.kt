@@ -149,7 +149,7 @@ class PromptAccessibilityService : AccessibilityService() {
                 return
             }
 
-            if (!didTapFallbackComposer && now - targetWindowFirstSeenMs >= 1000L) {
+            if (!didTapFallbackComposer && now - targetWindowFirstSeenMs >= 1200L) {
                 val composerCandidate = findComposerPlaceholderNode(roots)
                 if (composerCandidate != null) {
                     didTapFallbackComposer = true
@@ -390,16 +390,6 @@ class PromptAccessibilityService : AccessibilityService() {
     }
 
     private fun findEditableInputNode(roots: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
-        for (root in roots) {
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (focused != null && focused.isEnabled) {
-                val rect = Rect().also { focused.getBoundsInScreen(it) }
-                if (rect.width() >= 40 && rect.height() >= 20) {
-                    return focused
-                }
-            }
-        }
-
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         roots.forEach { collectNodes(it, nodes) }
 
@@ -414,6 +404,7 @@ class PromptAccessibilityService : AccessibilityService() {
                 hasInputType
         }
 
+        // Pass 1: visible, enabled editable node (restores reliable behavior for Muse/Bird)
         val visibleMatch = nodes.filter { node ->
             if (!node.isVisibleToUser || !node.isEnabled) return@filter false
             if (!isEditableCandidate(node)) return@filter false
@@ -425,6 +416,18 @@ class PromptAccessibilityService : AccessibilityService() {
         }
         if (visibleMatch != null) return visibleMatch
 
+        // Pass 2: focused input node ONLY if it is actually editable
+        for (root in roots) {
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (focused != null && focused.isEnabled && isEditableCandidate(focused)) {
+                val rect = Rect().also { focused.getBoundsInScreen(it) }
+                if (rect.width() >= 40 && rect.height() >= 20) {
+                    return focused
+                }
+            }
+        }
+
+        // Pass 3: enabled editable node within screen bounds even if visibility flag is false
         val screenWidth = resources.displayMetrics.widthPixels
         val screenHeight = resources.displayMetrics.heightPixels
         return nodes.filter { node ->
@@ -468,12 +471,13 @@ class PromptAccessibilityService : AccessibilityService() {
     }
 
     private fun describeBottomNodes(roots: List<AccessibilityNodeInfo>): String {
+        if (roots.isEmpty()) return "roots=0"
         val screenHeight = resources.displayMetrics.heightPixels
         val bottomThreshold = screenHeight * 0.65f
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         roots.forEach { collectNodes(it, nodes) }
 
-        return nodes.mapNotNull { node ->
+        val summary = nodes.mapNotNull { node ->
             if (!node.isVisibleToUser) return@mapNotNull null
             val rect = Rect().also { node.getBoundsInScreen(it) }
             if (rect.bottom < bottomThreshold || rect.width() < 24 || rect.height() < 20) {
@@ -504,6 +508,8 @@ class PromptAccessibilityService : AccessibilityService() {
             .distinct()
             .take(4)
             .joinToString(", ")
+
+        return summary.ifEmpty { "nodes=${nodes.size}" }
     }
 
     private fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<AccessibilityNodeInfo>) {
