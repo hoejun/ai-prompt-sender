@@ -639,16 +639,20 @@ class PromptAccessibilityService : AccessibilityService() {
 
         // Strategy B: Positional heuristic (rightmost clickable button in composer band)
         val inputCenterY = inputBounds.centerY()
+        val maxVerticalDeltaPx = dpToPx(36f)
+        val maxBelowInputPx = dpToPx(24f)
         val positionalCandidates = allNodes.filter { node ->
             if (!node.isVisibleToUser || !node.isEnabled || !node.isClickable) return@filter false
             if (inputNode != null && node == inputNode) return@filter false
             val label = nodeSearchableText(node)
             if (EXCLUDED_BUTTON_KEYWORDS.any { label.contains(it) }) return@filter false
+            if (BOTTOM_TAB_KEYWORDS.any { label.contains(it) }) return@filter false
 
             val rect = Rect().also { node.getBoundsInScreen(it) }
             if (rect.width() < 24 || rect.height() < 24) return@filter false
+            if (rect.top > inputBounds.bottom + maxBelowInputPx) return@filter false
 
-            val verticallyAligned = abs(rect.centerY() - inputCenterY) <= 180
+            val verticallyAligned = abs(rect.centerY() - inputCenterY) <= maxVerticalDeltaPx
             val rightSide = rect.left >= inputBounds.right - 160
             val pastMinCenterX = minPositionalCenterX == null || rect.centerX() >= minPositionalCenterX
             verticallyAligned && rightSide && pastMinCenterX
@@ -702,7 +706,7 @@ class PromptAccessibilityService : AccessibilityService() {
     ): Int? {
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         roots.forEach { collectNodes(it, nodes) }
-        val minOffsetFromBottom = dpToPx(44f)
+        val minOffsetFromBottom = dpToPx(36f)
         val maxOffsetFromBottom = dpToPx(130f)
 
         return nodes.mapNotNull { node ->
@@ -735,7 +739,9 @@ class PromptAccessibilityService : AccessibilityService() {
         if (tabBarTop != null) {
             return (tabBarTop - dpToPx(34f)).coerceAtLeast(windowBounds.top + dpToPx(80f))
         }
-        return (windowBounds.bottom - dpToPx(110f)).coerceAtLeast(windowBounds.top + dpToPx(80f))
+        val isTopSplitPane = windowBounds.bottom < resources.displayMetrics.heightPixels - dpToPx(40f)
+        val fallbackOffsetDp = if (isTopSplitPane) 90f else 110f
+        return (windowBounds.bottom - dpToPx(fallbackOffsetDp)).coerceAtLeast(windowBounds.top + dpToPx(80f))
     }
 
     private fun getImeBounds(): Rect? {
@@ -1116,6 +1122,9 @@ class PromptAccessibilityService : AccessibilityService() {
         private const val PICKLE_PACKAGE_NAME = "com.pickle.client"
 
         private val BOTTOM_TAB_LABELS = setOf("채팅", "둘러보기", "연락처")
+        private val BOTTOM_TAB_KEYWORDS = listOf(
+            "채팅", "둘러보기", "연락처", "나의 피클", "보관함", "프로필", "내 정보", "my pickle", "profile", "explore"
+        )
 
         private val SEND_KEYWORDS = listOf(
             "보내기", "전송", "send", "submit", "arrow_up", "ic_send", "btn_send", "send_button"
