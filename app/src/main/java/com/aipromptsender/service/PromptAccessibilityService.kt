@@ -93,7 +93,22 @@ class PromptAccessibilityService : AccessibilityService() {
         didPicklePasteFallback = false
         isProcessingTarget = false
 
-        if (next.packageName == PICKLE_PACKAGE_NAME &&
+        val keepSplitOpen = PromptDispatchManager.keepSplitScreen &&
+            getRootsForPackage(next.packageName).isNotEmpty()
+        if (keepSplitOpen) {
+            targetWindowFirstSeenMs = targetLaunchTimeMs
+            PromptDispatchManager.appendLog("[${next.label}] 열린 분할 화면에서 바로 전송 중...")
+            targetDeadlineMs = targetLaunchTimeMs + PromptDispatchManager.waitDelayMs + 5000L
+            handler.postDelayed({ pollForInputAndSend() }, 250L)
+            return
+        }
+
+        val shouldTryShare = when (next.sendMode) {
+            TargetApp.SEND_MODE_SHARE -> true
+            TargetApp.SEND_MODE_ACCESSIBILITY -> false
+            else -> next.packageName == PICKLE_PACKAGE_NAME
+        }
+        if (shouldTryShare &&
             tryLaunchWithShareIntent(next.packageName, PromptDispatchManager.currentPrompt)
         ) {
             PromptDispatchManager.appendLog("[${next.label}] 공유 기능으로 프롬프트 전달 중...")
@@ -208,9 +223,11 @@ class PromptAccessibilityService : AccessibilityService() {
         )
         if (sentByNode) {
             PromptDispatchManager.appendLog("[${target.label}] 전송 완료")
-        } else {
+        } else if (target.packageName == PICKLE_PACKAGE_NAME) {
             tapCoordinate(sendX, sendY)
             PromptDispatchManager.appendLog("[${target.label}] 전송 완료 (전송 버튼 위치 터치)")
+        } else {
+            PromptDispatchManager.appendLog("[${target.label}] 전송 버튼을 찾지 못함 (입력만 유지)")
         }
         handler.postDelayed({ startNextTarget() }, 1600L)
     }
@@ -889,7 +906,7 @@ class PromptAccessibilityService : AccessibilityService() {
     }
 
     private fun finishAndOptionallyReturn() {
-        val shouldReturn = PromptDispatchManager.returnAfterDone
+        val shouldReturn = PromptDispatchManager.returnAfterDone && !PromptDispatchManager.keepSplitScreen
         PromptDispatchManager.finishBatch()
         Toast.makeText(this, "AI 앱 프롬프트 전송 완료!", Toast.LENGTH_SHORT).show()
 

@@ -30,6 +30,10 @@ object PromptDispatchManager {
         private set
 
     @Volatile
+    var keepSplitScreen: Boolean = false
+        private set
+
+    @Volatile
     var isRunning: Boolean = false
         private set
 
@@ -50,17 +54,25 @@ object PromptDispatchManager {
         targets: List<TargetApp>,
         prompt: String,
         waitDelayMs: Long,
-        returnAfterDone: Boolean
+        returnAfterDone: Boolean,
+        keepSplitScreen: Boolean = false
     ) {
         queue.clear()
         targets.forEach { queue.addLast(it) }
         currentPrompt = prompt
         this.waitDelayMs = waitDelayMs
         this.returnAfterDone = returnAfterDone
+        this.keepSplitScreen = keepSplitScreen
         isRunning = queue.isNotEmpty()
         logs.clear()
-        appendLog("전송 시작: 총 ${targets.size}개 앱")
+        appendLog("전송 시작: 총 ${targets.size}개 앱" + if (keepSplitScreen) " (분할 화면 유지)" else "")
         listener?.onRunningStateChanged(isRunning)
+    }
+
+    @Synchronized
+    fun clearLogs() {
+        logs.clear()
+        listener?.onLogUpdated(emptyList())
     }
 
     @Synchronized
