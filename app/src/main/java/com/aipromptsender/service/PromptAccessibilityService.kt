@@ -165,6 +165,14 @@ class PromptAccessibilityService : AccessibilityService() {
                     return
                 }
                 if (target.packageName == PICKLE_PACKAGE_NAME) {
+                    val existingImeBounds = getImeBounds()
+                    if (existingImeBounds != null) {
+                        didTapFallbackComposer = true
+                        didPicklePasteFallback = true
+                        isProcessingTarget = true
+                        pasteAndSendForPickle(target, existingImeBounds)
+                        return
+                    }
                     didTapFallbackComposer = true
                     pickleTapTimeMs = now
                     val x = resources.displayMetrics.widthPixels * 0.42f
