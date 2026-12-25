@@ -57,7 +57,7 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
         super.onResume()
         PromptDispatchManager.setListener(this)
         updateAccessibilityBanner()
-        PromptAccessibilityService.updateFloatingBubble(prefs.floatingBubbleEnabled)
+        PromptAccessibilityService.updateFloatingBubble(prefs.keepSplitScreen)
     }
 
     override fun onPause() {
@@ -125,11 +125,6 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
         binding.switchKeepSplitScreen.isChecked = prefs.keepSplitScreen
         binding.switchKeepSplitScreen.setOnCheckedChangeListener { _, isChecked ->
             prefs.keepSplitScreen = isChecked
-        }
-
-        binding.switchFloatingBubble.isChecked = prefs.floatingBubbleEnabled
-        binding.switchFloatingBubble.setOnCheckedChangeListener { _, isChecked ->
-            prefs.floatingBubbleEnabled = isChecked
             PromptAccessibilityService.updateFloatingBubble(isChecked)
             if (isChecked && !isAccessibilityServiceEnabled()) {
                 Toast.makeText(

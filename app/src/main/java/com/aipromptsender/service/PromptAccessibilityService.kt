@@ -55,7 +55,7 @@ class PromptAccessibilityService : AccessibilityService() {
         instance = this
         PromptDispatchManager.isServiceConnected = true
         windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        if (AppPreferences(this).floatingBubbleEnabled) {
+        if (AppPreferences(this).keepSplitScreen) {
             showFloatingBubble()
         }
     }
