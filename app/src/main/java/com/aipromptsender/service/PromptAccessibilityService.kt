@@ -93,6 +93,15 @@ class PromptAccessibilityService : AccessibilityService() {
         didPicklePasteFallback = false
         isProcessingTarget = false
 
+        if (next.packageName == PICKLE_PACKAGE_NAME &&
+            tryLaunchWithShareIntent(next.packageName, PromptDispatchManager.currentPrompt)
+        ) {
+            PromptDispatchManager.appendLog("[${next.label}] 공유 기능으로 프롬프트 전달 중...")
+            targetDeadlineMs = targetLaunchTimeMs + PromptDispatchManager.waitDelayMs + 5000L
+            handler.postDelayed({ pollForShareSend() }, 800L)
+            return
+        }
+
         val launchIntent = packageManager.getLaunchIntentForPackage(next.packageName)
         if (launchIntent == null) {
             PromptDispatchManager.appendLog("[${next.label}] 앱을 실행할 수 없음 (${next.packageName})")
@@ -109,6 +118,101 @@ class PromptAccessibilityService : AccessibilityService() {
 
         targetDeadlineMs = targetLaunchTimeMs + PromptDispatchManager.waitDelayMs + 5000L
         handler.postDelayed({ pollForInputAndSend() }, 700L)
+    }
+
+    private fun tryLaunchWithShareIntent(packageName: String, text: String): Boolean {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+            setPackage(packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val resolved = shareIntent.resolveActivity(packageManager) ?: return false
+        shareIntent.component = resolved
+        return try {
+            startActivity(shareIntent)
+            true
+        } catch (e: Exception) {
+            activeTarget?.let { target ->
+                PromptDispatchManager.appendLog("[${target.label}] 공유 실행 실패 → 일반 실행 전환")
+            }
+            false
+        }
+    }
+
+    private fun pollForShareSend() {
+        if (!PromptDispatchManager.isRunning) {
+            cancelPending()
+            return
+        }
+
+        val target = activeTarget ?: return
+        if (isProcessingTarget) return
+
+        val now = SystemClock.elapsedRealtime()
+        val roots = getRootsForPackage(target.packageName)
+
+        if (roots.isNotEmpty()) {
+            if (targetWindowFirstSeenMs == 0L) {
+                targetWindowFirstSeenMs = now
+                targetDeadlineMs = maxOf(targetDeadlineMs, now + 5000L)
+            }
+
+            if (now - targetWindowFirstSeenMs >= 1200L) {
+                isProcessingTarget = true
+                sendAfterShareIntent(target, roots)
+                return
+            }
+        }
+
+        if (now < targetDeadlineMs) {
+            handler.postDelayed({ pollForShareSend() }, 350L)
+        } else {
+            val currentPkg = rootInActiveWindow?.packageName?.toString() ?: "알 수 없음"
+            PromptDispatchManager.appendLog(
+                "[${target.label}] 앱 화면이 열리지 않아 건너뜀 (현재 화면: $currentPkg)"
+            )
+            handler.postDelayed({ startNextTarget() }, 500L)
+        }
+    }
+
+    private fun sendAfterShareIntent(target: TargetApp, roots: List<AccessibilityNodeInfo>) {
+        if (!PromptDispatchManager.isRunning) {
+            cancelPending()
+            return
+        }
+
+        val windowBounds = getPackageWindowBounds(target.packageName)
+        val imeBounds = getImeBounds()
+        val sendX = windowBounds.right - dpToPx(37f)
+        val sendY = getPickleComposerCenterY(roots, windowBounds, imeBounds)
+
+        val editableInput = findEditableInputNode(roots)
+        val inputBounds = if (editableInput != null) {
+            Rect().also { editableInput.getBoundsInScreen(it) }
+        } else {
+            Rect(
+                windowBounds.left,
+                (sendY - dpToPx(28f)).toInt(),
+                (sendX - dpToPx(36f)).toInt(),
+                (sendY + dpToPx(28f)).toInt()
+            )
+        }
+
+        val sentByNode = tryClickSendButton(
+            target = target,
+            roots = roots,
+            inputBounds = inputBounds,
+            inputNode = editableInput,
+            minPositionalCenterX = if (editableInput == null) windowBounds.right - dpToPx(60f) else null
+        )
+        if (sentByNode) {
+            PromptDispatchManager.appendLog("[${target.label}] 전송 완료")
+        } else {
+            tapCoordinate(sendX, sendY)
+            PromptDispatchManager.appendLog("[${target.label}] 전송 완료 (전송 버튼 위치 터치)")
+        }
+        handler.postDelayed({ startNextTarget() }, 1600L)
     }
 
     private fun launchTargetPackage(packageName: String, resetTask: Boolean = false): Boolean {
@@ -175,8 +279,9 @@ class PromptAccessibilityService : AccessibilityService() {
                     }
                     didTapFallbackComposer = true
                     pickleTapTimeMs = now
-                    val x = resources.displayMetrics.widthPixels * 0.42f
-                    val y = resources.displayMetrics.heightPixels * 0.875f
+                    val windowBounds = getPackageWindowBounds(target.packageName)
+                    val x = windowBounds.left + windowBounds.width() * 0.42f
+                    val y = getPickleComposerCenterY(roots, windowBounds, null)
                     PromptDispatchManager.appendLog("[${target.label}] 입력바 좌표 터치 후 재탐색")
                     tapCoordinate(x, y)
                     targetDeadlineMs = maxOf(targetDeadlineMs, now + 4500L)
@@ -294,7 +399,8 @@ class PromptAccessibilityService : AccessibilityService() {
         target: TargetApp,
         roots: List<AccessibilityNodeInfo>,
         inputBounds: Rect,
-        inputNode: AccessibilityNodeInfo?
+        inputNode: AccessibilityNodeInfo?,
+        minPositionalCenterX: Float? = null
     ): Boolean {
         val allNodes = mutableListOf<AccessibilityNodeInfo>()
         roots.forEach { collectNodes(it, allNodes) }
@@ -311,6 +417,12 @@ class PromptAccessibilityService : AccessibilityService() {
             if (!node.isVisibleToUser || !node.isEnabled || !node.isClickable) return@filter false
             if (inputNode != null && node == inputNode) return@filter false
             val label = nodeSearchableText(node)
+            val rect = Rect().also { node.getBoundsInScreen(it) }
+            if ((label.contains("메시지 보내기") || label.contains("메시지를 보내")) &&
+                rect.width() > dpToPx(120f)
+            ) {
+                return@filter false
+            }
             keywords.any { kw -> label.contains(kw) }
         }
 
@@ -338,7 +450,8 @@ class PromptAccessibilityService : AccessibilityService() {
 
             val verticallyAligned = abs(rect.centerY() - inputCenterY) <= 180
             val rightSide = rect.left >= inputBounds.right - 160
-            verticallyAligned && rightSide
+            val pastMinCenterX = minPositionalCenterX == null || rect.centerX() >= minPositionalCenterX
+            verticallyAligned && rightSide && pastMinCenterX
         }
 
         val rightmost = positionalCandidates.maxByOrNull { node ->
@@ -359,6 +472,72 @@ class PromptAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun dpToPx(dp: Float): Float = dp * resources.displayMetrics.density
+
+    private fun getPackageWindowBounds(packageName: String): Rect {
+        val windowList = windows
+        if (windowList != null) {
+            val targetWindow = windowList
+                .filter {
+                    it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        it.root?.packageName?.toString() == packageName
+                }
+                .maxByOrNull { window ->
+                    val rect = Rect()
+                    window.getBoundsInScreen(rect)
+                    rect.width().toLong() * rect.height().toLong()
+                }
+            if (targetWindow != null) {
+                val rect = Rect()
+                targetWindow.getBoundsInScreen(rect)
+                if (!rect.isEmpty) return rect
+            }
+        }
+        return Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
+    }
+
+    private fun findBottomTabBarTop(
+        roots: List<AccessibilityNodeInfo>,
+        windowBounds: Rect
+    ): Int? {
+        val nodes = mutableListOf<AccessibilityNodeInfo>()
+        roots.forEach { collectNodes(it, nodes) }
+        val minOffsetFromBottom = dpToPx(44f)
+        val maxOffsetFromBottom = dpToPx(130f)
+
+        return nodes.mapNotNull { node ->
+            if (!node.isVisibleToUser) return@mapNotNull null
+            val text = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            if (text !in BOTTOM_TAB_LABELS && desc !in BOTTOM_TAB_LABELS) return@mapNotNull null
+
+            val rect = Rect().also { node.getBoundsInScreen(it) }
+            if (rect.height() < dpToPx(20f) || rect.bottom > windowBounds.bottom + 8) {
+                return@mapNotNull null
+            }
+            val offsetFromBottom = windowBounds.bottom - rect.top
+            if (offsetFromBottom < minOffsetFromBottom || offsetFromBottom > maxOffsetFromBottom) {
+                return@mapNotNull null
+            }
+            rect.top
+        }.minOrNull()
+    }
+
+    private fun getPickleComposerCenterY(
+        roots: List<AccessibilityNodeInfo>,
+        windowBounds: Rect,
+        imeBounds: Rect?
+    ): Float {
+        if (imeBounds != null) {
+            return (imeBounds.top - dpToPx(34f)).coerceAtLeast(windowBounds.top + dpToPx(80f))
+        }
+        val tabBarTop = findBottomTabBarTop(roots, windowBounds)
+        if (tabBarTop != null) {
+            return (tabBarTop - dpToPx(34f)).coerceAtLeast(windowBounds.top + dpToPx(80f))
+        }
+        return (windowBounds.bottom - dpToPx(110f)).coerceAtLeast(windowBounds.top + dpToPx(80f))
+    }
+
     private fun getImeBounds(): Rect? {
         val windowList = windows ?: return null
         val imeWindow = windowList.firstOrNull {
@@ -374,10 +553,9 @@ class PromptAccessibilityService : AccessibilityService() {
         val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText("AI Prompt", prompt))
 
-        val screenWidth = resources.displayMetrics.widthPixels
-        val screenHeight = resources.displayMetrics.heightPixels
-        val composerX = screenWidth * 0.35f
-        val composerY = (imeBounds.top - screenHeight * 0.045f).coerceAtLeast(100f)
+        val windowBounds = getPackageWindowBounds(target.packageName)
+        val composerX = windowBounds.left + windowBounds.width() * 0.35f
+        val composerY = getPickleComposerCenterY(getRootsForPackage(target.packageName), windowBounds, imeBounds)
 
         val focusedInput = getRootsForPackage(target.packageName)
             .firstNotNullOfOrNull { it.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }
@@ -411,8 +589,8 @@ class PromptAccessibilityService : AccessibilityService() {
                 PromptDispatchManager.appendLog("[${target.label}] 붙여넣기 완료")
                 handler.postDelayed({ sendAfterPicklePaste(target, composerY) }, 650L)
             } else {
-                val pasteX = screenWidth * 0.135f
-                val pasteY = (composerY - screenHeight * 0.055f).coerceAtLeast(80f)
+                val pasteX = windowBounds.left + dpToPx(56f)
+                val pasteY = (composerY - dpToPx(50f)).coerceAtLeast(windowBounds.top + dpToPx(40f))
                 tapCoordinate(pasteX, pasteY)
                 PromptDispatchManager.appendLog("[${target.label}] 붙여넣기 좌표 터치 완료")
                 handler.postDelayed({ sendAfterPicklePaste(target, composerY) }, 650L)
@@ -463,22 +641,29 @@ class PromptAccessibilityService : AccessibilityService() {
             return
         }
 
-        val screenWidth = resources.displayMetrics.widthPixels
+        val windowBounds = getPackageWindowBounds(target.packageName)
+        val sendX = windowBounds.right - dpToPx(37f)
         val composerBounds = Rect(
-            0,
-            (composerY - 50f).toInt(),
-            (screenWidth * 0.78f).toInt(),
-            (composerY + 50f).toInt()
+            windowBounds.left,
+            (composerY - dpToPx(28f)).toInt(),
+            (sendX - dpToPx(36f)).toInt(),
+            (composerY + dpToPx(28f)).toInt()
         )
         val sendRoots = getRootsForPackage(target.packageName)
         val sentByNode = if (sendRoots.isNotEmpty()) {
-            tryClickSendButton(target, sendRoots, composerBounds, null)
+            tryClickSendButton(
+                target = target,
+                roots = sendRoots,
+                inputBounds = composerBounds,
+                inputNode = null,
+                minPositionalCenterX = windowBounds.right - dpToPx(60f)
+            )
         } else {
             false
         }
 
         if (!sentByNode) {
-            tapCoordinate(screenWidth * 0.91f, composerY)
+            tapCoordinate(sendX, composerY)
         }
         PromptDispatchManager.appendLog("[${target.label}] 전송 완료")
         handler.postDelayed({ startNextTarget() }, 1600L)
@@ -729,6 +914,8 @@ class PromptAccessibilityService : AccessibilityService() {
             private set
 
         private const val PICKLE_PACKAGE_NAME = "com.pickle.client"
+
+        private val BOTTOM_TAB_LABELS = setOf("채팅", "둘러보기", "연락처")
 
         private val SEND_KEYWORDS = listOf(
             "보내기", "전송", "send", "submit", "arrow_up", "ic_send", "btn_send", "send_button"
