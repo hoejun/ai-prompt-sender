@@ -103,12 +103,7 @@ class PromptAccessibilityService : AccessibilityService() {
             return
         }
 
-        val shouldTryShare = when (next.sendMode) {
-            TargetApp.SEND_MODE_SHARE -> true
-            TargetApp.SEND_MODE_ACCESSIBILITY -> false
-            else -> next.packageName == PICKLE_PACKAGE_NAME
-        }
-        if (shouldTryShare &&
+        if (next.packageName == PICKLE_PACKAGE_NAME &&
             tryLaunchWithShareIntent(next.packageName, PromptDispatchManager.currentPrompt)
         ) {
             PromptDispatchManager.appendLog("[${next.label}] 공유 기능으로 프롬프트 전달 중...")

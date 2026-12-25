@@ -47,15 +47,6 @@
                 android:text="앱 연결 필요"
                 android:textColor="@color/text_secondary"
                 android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/tvSendModeBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="방식: 자동"
-                android:textColor="@color/primary"
-                android:textSize="10sp" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
@@ -97,26 +88,10 @@
         android:orientation="horizontal">
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnAppSettings"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:includeFontPadding="false"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="34dp"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="4dp"
-            android:text="설정"
-            android:textSize="11sp" />
-
-        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSelectApp"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="4dp"
             android:includeFontPadding="false"
             android:insetTop="0dp"
             android:insetBottom="0dp"

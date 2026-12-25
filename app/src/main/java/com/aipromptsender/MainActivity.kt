@@ -12,14 +12,12 @@ import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.aipromptsender.data.AppPreferences
 import com.aipromptsender.databinding.ActivityMainBinding
-import com.aipromptsender.databinding.DialogTargetSettingsBinding
 import com.aipromptsender.databinding.ItemTargetAppBinding
 import com.aipromptsender.model.TargetApp
 import com.aipromptsender.service.PromptAccessibilityService
@@ -253,7 +251,6 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
             } else {
                 app.packageName
             }
-            itemBinding.tvSendModeBadge.text = buildTargetBadgeText(app)
 
             itemBinding.cbEnabled.setOnCheckedChangeListener { _, isChecked ->
                 targetApps[index] = app.copy(enabled = isChecked)
@@ -280,10 +277,6 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
                 targetApps[index] = next
                 prefs.saveTargetApps(targetApps)
                 renderTargetApps()
-            }
-
-            itemBinding.btnAppSettings.setOnClickListener {
-                showTargetSettingsDialog(index, app)
             }
 
             itemBinding.btnSelectApp.setOnClickListener {
@@ -319,54 +312,6 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
 
             binding.llTargetApps.addView(itemBinding.root)
         }
-    }
-
-    private fun buildTargetBadgeText(app: TargetApp): String {
-        val modeLabel = when (app.sendMode) {
-            TargetApp.SEND_MODE_ACCESSIBILITY -> "접근성 입력"
-            TargetApp.SEND_MODE_SHARE -> "공유 우선"
-            else -> "자동"
-        }
-        return if (app.customSendKeyword.isNotBlank()) {
-            "방식: $modeLabel · 전송 키워드: ${app.customSendKeyword}"
-        } else {
-            "방식: $modeLabel"
-        }
-    }
-
-    private fun showTargetSettingsDialog(index: Int, app: TargetApp) {
-        val dialogBinding = DialogTargetSettingsBinding.inflate(LayoutInflater.from(this))
-        dialogBinding.etTargetLabel.setText(app.label)
-        dialogBinding.etCustomSendKeyword.setText(app.customSendKeyword)
-
-        when (app.sendMode) {
-            TargetApp.SEND_MODE_ACCESSIBILITY -> dialogBinding.rbModeAccessibility.isChecked = true
-            TargetApp.SEND_MODE_SHARE -> dialogBinding.rbModeShare.isChecked = true
-            else -> dialogBinding.rbModeAuto.isChecked = true
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("${app.label} 설정")
-            .setView(dialogBinding.root)
-            .setPositiveButton("저장") { _, _ ->
-                val newLabel = dialogBinding.etTargetLabel.text?.toString()?.trim()
-                    ?.takeIf(String::isNotEmpty) ?: app.label
-                val newKeyword = dialogBinding.etCustomSendKeyword.text?.toString()?.trim().orEmpty()
-                val newMode = when (dialogBinding.rgSendMode.checkedRadioButtonId) {
-                    R.id.rbModeAccessibility -> TargetApp.SEND_MODE_ACCESSIBILITY
-                    R.id.rbModeShare -> TargetApp.SEND_MODE_SHARE
-                    else -> TargetApp.SEND_MODE_AUTO
-                }
-                targetApps[index] = app.copy(
-                    label = newLabel,
-                    customSendKeyword = newKeyword,
-                    sendMode = newMode
-                )
-                prefs.saveTargetApps(targetApps)
-                renderTargetApps()
-            }
-            .setNegativeButton("취소", null)
-            .show()
     }
 
     private fun updateAccessibilityBanner() {
