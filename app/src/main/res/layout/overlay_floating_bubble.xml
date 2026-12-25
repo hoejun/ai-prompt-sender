@@ -3,19 +3,41 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content">
 
-    <!-- Collapsed draggable bubble -->
-    <TextView
-        android:id="@+id/tvFloatingBubble"
+    <!-- Collapsed draggable bubble (+ optional close button revealed on long press) -->
+    <LinearLayout
+        android:id="@+id/llCollapsedBubble"
         android:layout_width="wrap_content"
-        android:layout_height="44dp"
-        android:background="@drawable/bg_floating_bubble"
-        android:elevation="8dp"
-        android:gravity="center"
-        android:paddingHorizontal="14dp"
-        android:text="AI 전송"
-        android:textColor="#FFFFFF"
-        android:textSize="13sp"
-        android:textStyle="bold" />
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tvFloatingBubble"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:background="@drawable/bg_floating_bubble"
+            android:elevation="8dp"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="AI 전송"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvBubbleDismiss"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_floating_close_btn"
+            android:elevation="8dp"
+            android:gravity="center"
+            android:text="✕"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <!-- Expanded mini prompt input panel -->
     <LinearLayout
@@ -49,7 +71,7 @@
                 android:layout_height="28dp"
                 android:gravity="center"
                 android:text="✕"
-                android:textColor="#475569"
+                android:textColor="#DC2626"
                 android:textSize="15sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -83,7 +105,7 @@
                 android:layout_height="36dp"
                 android:gravity="center"
                 android:paddingHorizontal="12dp"
-                android:text="취소"
+                android:text="접기"
                 android:textColor="#475569"
                 android:textSize="13sp" />
 

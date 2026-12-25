@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
         super.onResume()
         PromptDispatchManager.setListener(this)
         updateAccessibilityBanner()
+        binding.switchKeepSplitScreen.isChecked = prefs.keepSplitScreen
         PromptAccessibilityService.updateFloatingBubble(prefs.keepSplitScreen)
     }
 

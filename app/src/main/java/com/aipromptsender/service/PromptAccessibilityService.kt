@@ -87,8 +87,9 @@ class PromptAccessibilityService : AccessibilityService() {
 
         val view = LayoutInflater.from(this).inflate(R.layout.overlay_floating_bubble, null)
         val bubble = view.findViewById<TextView>(R.id.tvFloatingBubble)
+        val bubbleDismiss = view.findViewById<TextView>(R.id.tvBubbleDismiss)
         val closeBtn = view.findViewById<TextView>(R.id.tvCloseOverlay)
-        val cancelBtn = view.findViewById<TextView>(R.id.btnCancelOverlay)
+        val collapseBtn = view.findViewById<TextView>(R.id.btnCancelOverlay)
         val sendBtn = view.findViewById<TextView>(R.id.btnSendOverlay)
         val etPrompt = view.findViewById<EditText>(R.id.etFloatingPrompt)
 
@@ -112,6 +113,14 @@ class PromptAccessibilityService : AccessibilityService() {
         var initialTouchX = 0f
         var initialTouchY = 0f
         var moved = false
+        var longPressed = false
+        val longPressRunnable = Runnable {
+            if (!moved && !isBubbleExpanded) {
+                longPressed = true
+                bubbleDismiss.visibility =
+                    if (bubbleDismiss.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+        }
 
         bubble.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -121,6 +130,9 @@ class PromptAccessibilityService : AccessibilityService() {
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
                     moved = false
+                    longPressed = false
+                    handler.removeCallbacks(longPressRunnable)
+                    handler.postDelayed(longPressRunnable, 550L)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -128,6 +140,7 @@ class PromptAccessibilityService : AccessibilityService() {
                     val dy = event.rawY - initialTouchY
                     if (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx) {
                         moved = true
+                        handler.removeCallbacks(longPressRunnable)
                     }
                     if (moved) {
                         params.x = (initialX + dx.toInt()).coerceAtLeast(0)
@@ -139,8 +152,10 @@ class PromptAccessibilityService : AccessibilityService() {
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(longPressRunnable)
+                    if (event.actionMasked == MotionEvent.ACTION_UP && !moved && !longPressed) {
+                        bubbleDismiss.visibility = View.GONE
                         setOverlayExpanded(true)
                     }
                     true
@@ -149,8 +164,15 @@ class PromptAccessibilityService : AccessibilityService() {
             }
         }
 
-        closeBtn.setOnClickListener { setOverlayExpanded(false) }
-        cancelBtn.setOnClickListener { setOverlayExpanded(false) }
+        val dismissCompletely = {
+            AppPreferences(this).keepSplitScreen = false
+            hideFloatingBubble()
+            Toast.makeText(this, "미니 플로팅 버튼을 닫았습니다.", Toast.LENGTH_SHORT).show()
+        }
+
+        bubbleDismiss.setOnClickListener { dismissCompletely() }
+        closeBtn.setOnClickListener { dismissCompletely() }
+        collapseBtn.setOnClickListener { setOverlayExpanded(false) }
         sendBtn.setOnClickListener {
             val basePrompt = etPrompt.text?.toString()?.trim().orEmpty()
             if (basePrompt.isEmpty()) {
@@ -218,13 +240,15 @@ class PromptAccessibilityService : AccessibilityService() {
         if (isBubbleExpanded == expanded) return
         isBubbleExpanded = expanded
 
-        val bubble = view.findViewById<TextView>(R.id.tvFloatingBubble)
+        val collapsed = view.findViewById<View>(R.id.llCollapsedBubble)
+        val bubbleDismiss = view.findViewById<View>(R.id.tvBubbleDismiss)
         val panel = view.findViewById<View>(R.id.llFloatingPanel)
         val etPrompt = view.findViewById<EditText>(R.id.etFloatingPrompt)
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
 
         if (expanded) {
-            bubble.visibility = View.GONE
+            bubbleDismiss.visibility = View.GONE
+            collapsed.visibility = View.GONE
             panel.visibility = View.VISIBLE
             params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
             try {
@@ -238,7 +262,8 @@ class PromptAccessibilityService : AccessibilityService() {
         } else {
             imm?.hideSoftInputFromWindow(etPrompt.windowToken, 0)
             panel.visibility = View.GONE
-            bubble.visibility = View.VISIBLE
+            bubbleDismiss.visibility = View.GONE
+            collapsed.visibility = View.VISIBLE
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             try {
                 wm.updateViewLayout(view, params)
@@ -617,6 +642,7 @@ class PromptAccessibilityService : AccessibilityService() {
             if (!node.isVisibleToUser || !node.isEnabled || !node.isClickable) return@filter false
             if (inputNode != null && node == inputNode) return@filter false
             val label = nodeSearchableText(node)
+            if (BOTTOM_TAB_KEYWORDS.any { label.contains(it) }) return@filter false
             val rect = Rect().also { node.getBoundsInScreen(it) }
             if ((label.contains("메시지 보내기") || label.contains("메시지를 보내")) &&
                 rect.width() > dpToPx(120f)
@@ -732,7 +758,12 @@ class PromptAccessibilityService : AccessibilityService() {
         windowBounds: Rect,
         imeBounds: Rect?
     ): Float {
-        if (imeBounds != null) {
+        // Only anchor above the IME when the keyboard actually overlaps this window.
+        // In a top split pane, the IME sits below windowBounds.bottom!
+        val imeOverlapsWindow = imeBounds != null &&
+            imeBounds.top > windowBounds.top + dpToPx(80f) &&
+            imeBounds.top < windowBounds.bottom
+        if (imeOverlapsWindow && imeBounds != null) {
             return (imeBounds.top - dpToPx(34f)).coerceAtLeast(windowBounds.top + dpToPx(80f))
         }
         val tabBarTop = findBottomTabBarTop(roots, windowBounds)
@@ -849,11 +880,12 @@ class PromptAccessibilityService : AccessibilityService() {
 
         val windowBounds = getPackageWindowBounds(target.packageName)
         val sendX = windowBounds.right - dpToPx(37f)
+        val safeComposerY = composerY.coerceAtMost(windowBounds.bottom - dpToPx(72f))
         val composerBounds = Rect(
             windowBounds.left,
-            (composerY - dpToPx(28f)).toInt(),
+            (safeComposerY - dpToPx(28f)).toInt(),
             (sendX - dpToPx(36f)).toInt(),
-            (composerY + dpToPx(28f)).toInt()
+            (safeComposerY + dpToPx(28f)).toInt()
         )
         val sendRoots = getRootsForPackage(target.packageName)
         val sentByNode = if (sendRoots.isNotEmpty()) {
@@ -869,7 +901,7 @@ class PromptAccessibilityService : AccessibilityService() {
         }
 
         if (!sentByNode) {
-            tapCoordinate(sendX, composerY)
+            tapCoordinate(sendX, safeComposerY)
         }
         PromptDispatchManager.appendLog("[${target.label}] 전송 완료")
         handler.postDelayed({ startNextTarget() }, 1600L)
