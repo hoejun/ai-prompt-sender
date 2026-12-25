@@ -11,6 +11,7 @@ object PromptDispatchManager {
     interface Listener {
         fun onLogUpdated(logs: List<String>)
         fun onRunningStateChanged(isRunning: Boolean)
+        fun onKeepSplitScreenChanged(enabled: Boolean)
     }
 
     private val queue = ArrayDeque<TargetApp>()
@@ -73,6 +74,11 @@ object PromptDispatchManager {
     fun clearLogs() {
         logs.clear()
         listener?.onLogUpdated(emptyList())
+    }
+
+    fun notifyKeepSplitScreenChanged(enabled: Boolean) {
+        keepSplitScreen = enabled
+        listener?.onKeepSplitScreenChanged(enabled)
     }
 
     @Synchronized

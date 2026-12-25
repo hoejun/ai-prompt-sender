@@ -295,16 +295,6 @@
                     android:text="분할 화면 모드 (미니 플로팅 버튼으로 바로 전송)"
                     android:textColor="@color/text_primary"
                     android:textSize="13sp" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchCopyToClipboard"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:checked="true"
-                    android:text="전송 시 클립보드에도 복사 (실패 대비)"
-                    android:textColor="@color/text_primary"
-                    android:textSize="13sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

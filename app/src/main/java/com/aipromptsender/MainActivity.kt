@@ -135,11 +135,6 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
                 ).show()
             }
         }
-
-        binding.switchCopyToClipboard.isChecked = prefs.copyToClipboard
-        binding.switchCopyToClipboard.setOnCheckedChangeListener { _, isChecked ->
-            prefs.copyToClipboard = isChecked
-        }
     }
 
     private fun setupTargetAppControls() {
@@ -204,11 +199,6 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
                 "$basePrompt\n\n$trimmedSuffix"
             } else {
                 basePrompt
-            }
-
-            if (prefs.copyToClipboard) {
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                clipboard?.setPrimaryClip(ClipData.newPlainText("AI Prompt", finalPrompt))
             }
 
             PromptDispatchManager.startBatch(
@@ -375,6 +365,14 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
         runOnUiThread {
             binding.btnSendAll.isEnabled = !isRunning
             binding.btnStop.visibility = if (isRunning) View.VISIBLE else View.GONE
+        }
+    }
+
+    override fun onKeepSplitScreenChanged(enabled: Boolean) {
+        runOnUiThread {
+            if (binding.switchKeepSplitScreen.isChecked != enabled) {
+                binding.switchKeepSplitScreen.isChecked = enabled
+            }
         }
     }
 }

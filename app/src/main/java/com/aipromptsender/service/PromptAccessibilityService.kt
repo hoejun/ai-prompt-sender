@@ -166,6 +166,7 @@ class PromptAccessibilityService : AccessibilityService() {
 
         val dismissCompletely = {
             AppPreferences(this).keepSplitScreen = false
+            PromptDispatchManager.notifyKeepSplitScreenChanged(false)
             hideFloatingBubble()
             Toast.makeText(this, "미니 플로팅 버튼을 닫았습니다.", Toast.LENGTH_SHORT).show()
         }
@@ -192,11 +193,6 @@ class PromptAccessibilityService : AccessibilityService() {
                 basePrompt
             }
             prefs.lastPrompt = basePrompt
-            if (prefs.copyToClipboard) {
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                clipboard?.setPrimaryClip(ClipData.newPlainText("AI Prompt", finalPrompt))
-            }
-
             etPrompt.setText("")
             setOverlayExpanded(false)
 

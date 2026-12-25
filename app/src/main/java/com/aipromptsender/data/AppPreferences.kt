@@ -75,10 +75,6 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getBoolean(KEY_KEEP_SPLIT_SCREEN, false)
         set(value) = prefs.edit().putBoolean(KEY_KEEP_SPLIT_SCREEN, value).apply()
 
-    var copyToClipboard: Boolean
-        get() = prefs.getBoolean(KEY_COPY_TO_CLIPBOARD, true)
-        set(value) = prefs.edit().putBoolean(KEY_COPY_TO_CLIPBOARD, value).apply()
-
     var lastPrompt: String
         get() = prefs.getString(KEY_LAST_PROMPT, "") ?: ""
         set(value) = prefs.edit().putString(KEY_LAST_PROMPT, value).apply()
@@ -99,7 +95,6 @@ class AppPreferences(private val context: Context) {
         private const val KEY_WAIT_DELAY_MS = "wait_delay_ms"
         private const val KEY_RETURN_AFTER_DONE = "return_after_done"
         private const val KEY_KEEP_SPLIT_SCREEN = "keep_split_screen"
-        private const val KEY_COPY_TO_CLIPBOARD = "copy_to_clipboard"
         private const val KEY_LAST_PROMPT = "last_prompt"
     }
 }
