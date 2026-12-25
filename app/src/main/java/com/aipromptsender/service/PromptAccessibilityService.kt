@@ -200,7 +200,6 @@ class PromptAccessibilityService : AccessibilityService() {
                 targets = selectedTargets,
                 prompt = finalPrompt,
                 waitDelayMs = prefs.waitDelayMs,
-                returnAfterDone = prefs.returnAfterDone,
                 keepSplitScreen = prefs.keepSplitScreen
             )
             handler.postDelayed({ startNextTarget() }, 350L)
@@ -1123,22 +1122,8 @@ class PromptAccessibilityService : AccessibilityService() {
     }
 
     private fun finishAndOptionallyReturn() {
-        val shouldReturn = PromptDispatchManager.returnAfterDone && !PromptDispatchManager.keepSplitScreen
         PromptDispatchManager.finishBatch()
         Toast.makeText(this, "AI 앱 프롬프트 전송 완료!", Toast.LENGTH_SHORT).show()
-
-        if (shouldReturn) {
-            handler.postDelayed({
-                val intent = Intent(this, MainActivity::class.java).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                    )
-                }
-                startActivity(intent)
-            }, 600L)
-        }
         cancelPending()
     }
 

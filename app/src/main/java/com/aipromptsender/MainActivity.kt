@@ -118,11 +118,6 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
             prefs.waitDelayMs = delay
         }
 
-        binding.switchReturnAfterDone.isChecked = prefs.returnAfterDone
-        binding.switchReturnAfterDone.setOnCheckedChangeListener { _, isChecked ->
-            prefs.returnAfterDone = isChecked
-        }
-
         binding.switchKeepSplitScreen.isChecked = prefs.keepSplitScreen
         binding.switchKeepSplitScreen.setOnCheckedChangeListener { _, isChecked ->
             prefs.keepSplitScreen = isChecked
@@ -205,7 +200,6 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
                 targets = selectedTargets,
                 prompt = finalPrompt,
                 waitDelayMs = prefs.waitDelayMs,
-                returnAfterDone = prefs.returnAfterDone,
                 keepSplitScreen = prefs.keepSplitScreen
             )
             PromptAccessibilityService.triggerDispatch()

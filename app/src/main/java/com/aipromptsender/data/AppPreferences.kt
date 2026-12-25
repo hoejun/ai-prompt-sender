@@ -67,10 +67,6 @@ class AppPreferences(private val context: Context) {
         get() = prefs.getLong(KEY_WAIT_DELAY_MS, 3000L)
         set(value) = prefs.edit().putLong(KEY_WAIT_DELAY_MS, value).apply()
 
-    var returnAfterDone: Boolean
-        get() = prefs.getBoolean(KEY_RETURN_AFTER_DONE, true)
-        set(value) = prefs.edit().putBoolean(KEY_RETURN_AFTER_DONE, value).apply()
-
     var keepSplitScreen: Boolean
         get() = prefs.getBoolean(KEY_KEEP_SPLIT_SCREEN, false)
         set(value) = prefs.edit().putBoolean(KEY_KEEP_SPLIT_SCREEN, value).apply()
@@ -93,7 +89,6 @@ class AppPreferences(private val context: Context) {
         private const val KEY_SAFETY_SUFFIX_ENABLED = "safety_suffix_enabled"
         private const val KEY_SAFETY_SUFFIX_TEXT = "safety_suffix_text"
         private const val KEY_WAIT_DELAY_MS = "wait_delay_ms"
-        private const val KEY_RETURN_AFTER_DONE = "return_after_done"
         private const val KEY_KEEP_SPLIT_SCREEN = "keep_split_screen"
         private const val KEY_LAST_PROMPT = "last_prompt"
     }
