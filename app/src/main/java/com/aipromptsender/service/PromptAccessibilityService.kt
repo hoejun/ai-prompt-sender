@@ -403,10 +403,13 @@ class PromptAccessibilityService : AccessibilityService() {
                 PromptDispatchManager.appendLog("[${target.label}] 붙여넣기 완료")
                 handler.postDelayed({ sendAfterPicklePaste(target, composerY) }, 650L)
             } else {
-                PromptDispatchManager.appendLog("[${target.label}] 붙여넣기 메뉴를 찾지 못함")
-                handler.postDelayed({ startNextTarget() }, 800L)
+                val pasteX = screenWidth * 0.135f
+                val pasteY = (composerY - screenHeight * 0.055f).coerceAtLeast(80f)
+                tapCoordinate(pasteX, pasteY)
+                PromptDispatchManager.appendLog("[${target.label}] 붙여넣기 좌표 터치 완료")
+                handler.postDelayed({ sendAfterPicklePaste(target, composerY) }, 650L)
             }
-        }, 550L)
+        }, 1150L)
     }
 
     private fun findPasteMenuNode(): AccessibilityNodeInfo? {
@@ -423,7 +426,8 @@ class PromptAccessibilityService : AccessibilityService() {
             val desc = node.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
             val label = text.ifEmpty { desc }
             if (label.isEmpty() || label.length > 20) return@firstOrNull false
-            label == "붙여넣기" || label == "paste"
+            label == "붙여넣기" || label == "paste" ||
+                label.contains("붙여넣기") || label.contains("paste")
         }
     }
 
