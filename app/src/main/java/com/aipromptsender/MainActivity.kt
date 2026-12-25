@@ -208,12 +208,7 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
                 returnAfterDone = prefs.returnAfterDone,
                 keepSplitScreen = prefs.keepSplitScreen
             )
-            if (prefs.keepSplitScreen) {
-                moveTaskToBack(true)
-                PromptAccessibilityService.triggerDispatch(initialDelayMs = 700L)
-            } else {
-                PromptAccessibilityService.triggerDispatch()
-            }
+            PromptAccessibilityService.triggerDispatch()
         }
 
         binding.btnStop.setOnClickListener {
