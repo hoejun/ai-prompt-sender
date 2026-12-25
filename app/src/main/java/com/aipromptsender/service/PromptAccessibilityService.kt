@@ -951,14 +951,18 @@ class PromptAccessibilityService : AccessibilityService() {
             "ask anything", "type a message", "send a message", "enter a prompt", "message..."
         )
 
-        fun triggerDispatch() {
+        fun triggerDispatch(initialDelayMs: Long = 0L) {
             val service = instance ?: run {
                 PromptDispatchManager.stop("접근성 서비스가 연결되지 않았습니다.")
                 return
             }
             service.handler.post {
                 service.cancelPending()
-                service.startNextTarget()
+                if (initialDelayMs > 0L) {
+                    service.handler.postDelayed({ service.startNextTarget() }, initialDelayMs)
+                } else {
+                    service.startNextTarget()
+                }
             }
         }
 
