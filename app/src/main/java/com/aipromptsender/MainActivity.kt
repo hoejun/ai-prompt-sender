@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
         super.onResume()
         PromptDispatchManager.setListener(this)
         updateAccessibilityBanner()
+        PromptAccessibilityService.updateFloatingBubble(prefs.floatingBubbleEnabled)
     }
 
     override fun onPause() {
@@ -124,6 +125,19 @@ class MainActivity : AppCompatActivity(), PromptDispatchManager.Listener {
         binding.switchKeepSplitScreen.isChecked = prefs.keepSplitScreen
         binding.switchKeepSplitScreen.setOnCheckedChangeListener { _, isChecked ->
             prefs.keepSplitScreen = isChecked
+        }
+
+        binding.switchFloatingBubble.isChecked = prefs.floatingBubbleEnabled
+        binding.switchFloatingBubble.setOnCheckedChangeListener { _, isChecked ->
+            prefs.floatingBubbleEnabled = isChecked
+            PromptAccessibilityService.updateFloatingBubble(isChecked)
+            if (isChecked && !isAccessibilityServiceEnabled()) {
+                Toast.makeText(
+                    this,
+                    "접근성 권한을 켜면 미니 플로팅 버튼이 표시됩니다.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
         }
 
         binding.switchCopyToClipboard.isChecked = prefs.copyToClipboard

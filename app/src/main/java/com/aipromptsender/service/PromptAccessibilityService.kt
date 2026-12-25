@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -14,11 +15,21 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.TextView
 import android.widget.Toast
 import com.aipromptsender.MainActivity
+import com.aipromptsender.R
+import com.aipromptsender.data.AppPreferences
 import com.aipromptsender.model.TargetApp
 import kotlin.math.abs
 
@@ -34,11 +45,19 @@ class PromptAccessibilityService : AccessibilityService() {
     private var pickleTapTimeMs: Long = 0L
     private var didPicklePasteFallback: Boolean = false
     private var isProcessingTarget: Boolean = false
+    private var windowManager: WindowManager? = null
+    private var floatingView: View? = null
+    private var floatingParams: WindowManager.LayoutParams? = null
+    private var isBubbleExpanded: Boolean = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         PromptDispatchManager.isServiceConnected = true
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        if (AppPreferences(this).floatingBubbleEnabled) {
+            showFloatingBubble()
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -52,11 +71,180 @@ class PromptAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         cancelPending()
+        hideFloatingBubble()
         PromptDispatchManager.isServiceConnected = false
         if (instance == this) {
             instance = null
         }
         super.onDestroy()
+    }
+
+    private fun showFloatingBubble() {
+        if (floatingView != null) return
+        val wm = windowManager ?: (getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.also {
+            windowManager = it
+        } ?: return
+
+        val view = LayoutInflater.from(this).inflate(R.layout.overlay_floating_bubble, null)
+        val bubble = view.findViewById<TextView>(R.id.tvFloatingBubble)
+        val closeBtn = view.findViewById<TextView>(R.id.tvCloseOverlay)
+        val cancelBtn = view.findViewById<TextView>(R.id.btnCancelOverlay)
+        val sendBtn = view.findViewById<TextView>(R.id.btnSendOverlay)
+        val etPrompt = view.findViewById<EditText>(R.id.etFloatingPrompt)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dpToPx(16f).toInt()
+            y = dpToPx(120f).toInt()
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+
+        val touchSlopPx = dpToPx(10f)
+        var initialX = 0
+        var initialY = 0
+        var initialTouchX = 0f
+        var initialTouchY = 0f
+        var moved = false
+
+        bubble.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    initialX = params.x
+                    initialY = params.y
+                    initialTouchX = event.rawX
+                    initialTouchY = event.rawY
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - initialTouchX
+                    val dy = event.rawY - initialTouchY
+                    if (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx) {
+                        moved = true
+                    }
+                    if (moved) {
+                        params.x = (initialX + dx.toInt()).coerceAtLeast(0)
+                        params.y = (initialY + dy.toInt()).coerceAtLeast(dpToPx(24f).toInt())
+                        try {
+                            wm.updateViewLayout(view, params)
+                        } catch (_: Exception) {
+                        }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        setOverlayExpanded(true)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        closeBtn.setOnClickListener { setOverlayExpanded(false) }
+        cancelBtn.setOnClickListener { setOverlayExpanded(false) }
+        sendBtn.setOnClickListener {
+            val basePrompt = etPrompt.text?.toString()?.trim().orEmpty()
+            if (basePrompt.isEmpty()) {
+                Toast.makeText(this, "보낼 프롬프트를 입력해 주세요.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val prefs = AppPreferences(this)
+            val selectedTargets = prefs.loadTargetApps().filter { it.enabled && it.packageName.isNotBlank() }
+            if (selectedTargets.isEmpty()) {
+                Toast.makeText(this, "전송할 앱을 먼저 연결하고 체크해 주세요.", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val trimmedSuffix = prefs.safetySuffixText.trim()
+            val finalPrompt = if (prefs.safetySuffixEnabled && trimmedSuffix.isNotEmpty()) {
+                "$basePrompt\n\n$trimmedSuffix"
+            } else {
+                basePrompt
+            }
+            prefs.lastPrompt = basePrompt
+            if (prefs.copyToClipboard) {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("AI Prompt", finalPrompt))
+            }
+
+            etPrompt.setText("")
+            setOverlayExpanded(false)
+
+            PromptDispatchManager.startBatch(
+                targets = selectedTargets,
+                prompt = finalPrompt,
+                waitDelayMs = prefs.waitDelayMs,
+                returnAfterDone = prefs.returnAfterDone,
+                keepSplitScreen = prefs.keepSplitScreen
+            )
+            handler.postDelayed({ startNextTarget() }, 350L)
+        }
+
+        try {
+            wm.addView(view, params)
+            floatingView = view
+            floatingParams = params
+            isBubbleExpanded = false
+        } catch (e: Exception) {
+            floatingView = null
+            floatingParams = null
+            Toast.makeText(this, "플로팅 버튼 표시 실패: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun hideFloatingBubble() {
+        val view = floatingView ?: return
+        floatingView = null
+        floatingParams = null
+        isBubbleExpanded = false
+        try {
+            windowManager?.removeView(view)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun setOverlayExpanded(expanded: Boolean) {
+        val view = floatingView ?: return
+        val params = floatingParams ?: return
+        val wm = windowManager ?: return
+        if (isBubbleExpanded == expanded) return
+        isBubbleExpanded = expanded
+
+        val bubble = view.findViewById<TextView>(R.id.tvFloatingBubble)
+        val panel = view.findViewById<View>(R.id.llFloatingPanel)
+        val etPrompt = view.findViewById<EditText>(R.id.etFloatingPrompt)
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+
+        if (expanded) {
+            bubble.visibility = View.GONE
+            panel.visibility = View.VISIBLE
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            try {
+                wm.updateViewLayout(view, params)
+            } catch (_: Exception) {
+            }
+            etPrompt.requestFocus()
+            handler.postDelayed({
+                imm?.showSoftInput(etPrompt, InputMethodManager.SHOW_IMPLICIT)
+            }, 120L)
+        } else {
+            imm?.hideSoftInputFromWindow(etPrompt.windowToken, 0)
+            panel.visibility = View.GONE
+            bubble.visibility = View.VISIBLE
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            try {
+                wm.updateViewLayout(view, params)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun cancelPending() {
@@ -964,6 +1152,16 @@ class PromptAccessibilityService : AccessibilityService() {
         fun cancelDispatch() {
             instance?.handler?.post {
                 instance?.cancelPending()
+            }
+        }
+
+        fun updateFloatingBubble(show: Boolean) {
+            instance?.handler?.post {
+                if (show) {
+                    instance?.showFloatingBubble()
+                } else {
+                    instance?.hideFloatingBubble()
+                }
             }
         }
     }

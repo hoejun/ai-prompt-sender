@@ -297,6 +297,16 @@
                     android:textSize="13sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchFloatingBubble"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:checked="false"
+                    android:text="미니 플로팅 버튼 표시 (3분할 위에서 바로 입력)"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchCopyToClipboard"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
